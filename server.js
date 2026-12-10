@@ -13,9 +13,20 @@ const io = new Server(server, {
 });
 
 const PORT = process.env.PORT || 3000;
+const dbReady = chatDb.init();
 
 // Serve static frontend files
 app.use(express.static(path.join(__dirname, 'public')));
+
+// Health check endpoint to verify Neon PostgreSQL connection
+app.get('/api/health', async (req, res) => {
+  await dbReady;
+  res.json({
+    ok: true,
+    database: chatDb.usePostgres ? 'neon-postgres' : 'local-json',
+    hasDatabaseUrl: Boolean((process.env.DATABASE_URL || '').trim())
+  });
+});
 
 // Active Connected Sockets: socketId -> { id, username, avatar, gender, status, room }
 const activeUsers = new Map();
@@ -503,8 +514,6 @@ io.on('connection', (socket) => {
     }
   });
 });
-
-const dbReady = chatDb.init();
 
 if (require.main === module) {
   dbReady.then(() => {
