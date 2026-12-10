@@ -504,12 +504,18 @@ io.on('connection', (socket) => {
   });
 });
 
-chatDb.init().then(() => {
-  server.listen(PORT, () => {
-    console.log(`\n==========================================`);
-    console.log(`🚀 PulseChat Server running on http://localhost:${PORT}`);
-    console.log(`💾 Database: ${chatDb.usePostgres ? 'Neon PostgreSQL' : 'Local db.json fallback'}`);
-    console.log(`📹 Free Video Call & WebRTC signaling ready`);
-    console.log(`==========================================\n`);
+const dbReady = chatDb.init();
+
+if (require.main === module) {
+  dbReady.then(() => {
+    server.listen(PORT, () => {
+      console.log(`\n==========================================`);
+      console.log(`🚀 PulseChat Server running on http://localhost:${PORT}`);
+      console.log(`💾 Database: ${chatDb.usePostgres ? 'Neon PostgreSQL' : 'Local db.json fallback'}`);
+      console.log(`📹 Free Video Call & WebRTC signaling ready`);
+      console.log(`==========================================\n`);
+    });
   });
-});
+}
+
+module.exports = app;
