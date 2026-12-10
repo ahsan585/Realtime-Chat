@@ -202,13 +202,13 @@ class ChatDatabase {
   }
 
   runPg(query, params = []) {
-    if (!this.usePostgres || !this.pool) return;
-    this.pool.query(query, params).catch(err => {
+    if (!this.usePostgres || !this.pool) return Promise.resolve();
+    return this.pool.query(query, params).catch(err => {
       console.error('Neon PostgreSQL write error:', err.message);
     });
   }
 
-  allocateUniqueUserId() {
+  async allocateUniqueUserId() {
     if (!this.state.nextUserSeq || this.state.nextUserSeq < 1001) {
       this.state.nextUserSeq = 1001;
     }
@@ -219,12 +219,12 @@ class ChatDatabase {
     this.state.usedIds.push(candidate);
 
     if (this.usePostgres) {
-      this.runPg(
+      await this.runPg(
         `INSERT INTO app_meta (key, value) VALUES ('nextUserSeq', $1)
          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
         [String(this.state.nextUserSeq)]
       );
-      this.runPg(
+      await this.runPg(
         `INSERT INTO used_ids (id_label, created_at) VALUES ($1, $2) ON CONFLICT (id_label) DO NOTHING`,
         [candidate, Date.now()]
       );
@@ -235,7 +235,7 @@ class ChatDatabase {
     return candidate;
   }
 
-  upsertPersistentUser(profile) {
+  async upsertPersistentUser(profile) {
     if (!profile.persistentId) return;
     this.state.persistentUsers[profile.persistentId] = profile;
     this.state.users[profile.username] = {
@@ -246,7 +246,7 @@ class ChatDatabase {
     };
 
     if (this.usePostgres) {
-      this.runPg(
+      await this.runPg(
         `INSERT INTO persistent_users (persistent_id, username, avatar, gender, created_at, last_seen)
          VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (persistent_id) DO UPDATE SET
@@ -268,12 +268,12 @@ class ChatDatabase {
     }
   }
 
-  touchUserLastSeen(persistentId) {
+  async touchUserLastSeen(persistentId) {
     const saved = this.state.persistentUsers[persistentId];
     if (!saved) return;
     saved.lastSeen = Date.now();
     if (this.usePostgres) {
-      this.runPg(`UPDATE persistent_users SET last_seen = $1 WHERE persistent_id = $2`, [
+      await this.runPg(`UPDATE persistent_users SET last_seen = $1 WHERE persistent_id = $2`, [
         saved.lastSeen,
         persistentId
       ]);
@@ -282,7 +282,7 @@ class ChatDatabase {
     }
   }
 
-  deletePersistentUser(persistentId) {
+  async deletePersistentUser(persistentId) {
     const saved = this.state.persistentUsers[persistentId];
     const username = saved ? saved.username : null;
     delete this.state.persistentUsers[persistentId];
@@ -291,14 +291,14 @@ class ChatDatabase {
     }
 
     if (this.usePostgres) {
-      this.runPg(`DELETE FROM persistent_users WHERE persistent_id = $1`, [persistentId]);
+      await this.runPg(`DELETE FROM persistent_users WHERE persistent_id = $1`, [persistentId]);
     } else {
       this.saveLocalJson();
     }
     return username;
   }
 
-  saveMessage(scope, targetKey, msg) {
+  async saveMessage(scope, targetKey, msg) {
     if (scope === 'room') {
       if (!this.state.rooms[targetKey]) this.state.rooms[targetKey] = [];
       this.state.rooms[targetKey].push(msg);
@@ -311,7 +311,7 @@ class ChatDatabase {
     }
 
     if (this.usePostgres) {
-      this.runPg(
+      await this.runPg(
         `INSERT INTO messages (id, scope, target_key, sender_id, sender_name, avatar, gender, to_username, text, type, media_data, reply_to, reactions, time, timestamp)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
          ON CONFLICT (id) DO NOTHING`,
@@ -338,9 +338,9 @@ class ChatDatabase {
     }
   }
 
-  updateMessageReactions(messageId, reactions) {
+  async updateMessageReactions(messageId, reactions) {
     if (this.usePostgres) {
-      this.runPg(`UPDATE messages SET reactions = $1 WHERE id = $2`, [
+      await this.runPg(`UPDATE messages SET reactions = $1 WHERE id = $2`, [
         JSON.stringify(reactions || {}),
         messageId
       ]);
@@ -349,11 +349,17 @@ class ChatDatabase {
     }
   }
 
-  deleteMessage(messageId) {
+  async deleteMessage(messageId) {
     if (this.usePostgres) {
-      this.runPg(`DELETE FROM messages WHERE id = $1`, [messageId]);
+      await this.runPg(`DELETE FROM messages WHERE id = $1`, [messageId]);
     } else {
       this.saveLocalJson();
+    }
+  }
+
+  async refreshFromPostgres() {
+    if (this.usePostgres && this.pool) {
+      await this.hydrateFromPostgres();
     }
   }
 }

@@ -342,13 +342,39 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
-  btnSaveProfile.addEventListener('click', () => {
+  btnSaveProfile.addEventListener('click', async () => {
     localStorage.setItem('pc_avatar', currentUser.avatar);
     localStorage.setItem('pc_gender', currentUser.gender);
 
     profileModal.style.display = 'none';
 
     if (window.soundEngine) window.soundEngine.init();
+
+    if (useHttpFallback) {
+      try {
+        const res = await apiJson('/api/user/join', 'POST', {
+          persistentId,
+          avatar: currentUser.avatar,
+          gender: currentUser.gender,
+          room: activeChat.type === 'room' ? activeChat.id : 'general'
+        });
+        if (res.currentUser) {
+          currentUser.id = res.currentUser.id;
+          currentUser.username = res.currentUser.username;
+          localStorage.setItem('pc_username', res.currentUser.username);
+          if (assignedIdDisplay) assignedIdDisplay.textContent = res.currentUser.username;
+          renderMyFooterProfile();
+        }
+        if (activeChat.type === 'room') {
+          renderHttpHistory(res.info, res.history);
+        }
+        startHttpPolling();
+        showToast('Connected to Neon!', 'success');
+      } catch (err) {
+        showToast('Could not connect to server.', 'error');
+      }
+      return;
+    }
 
     if (!socket) {
       connectSocket();
@@ -392,13 +418,16 @@ document.addEventListener('DOMContentLoaded', () => {
   // Delete Account
   const btnDeleteAccount = document.getElementById('btn-delete-account');
   if (btnDeleteAccount) {
-    btnDeleteAccount.addEventListener('click', () => {
+    btnDeleteAccount.addEventListener('click', async () => {
       const confirmDelete = confirm(
         'Are you sure you want to delete your account?\n\nThis is permanent and will log you out.'
       );
       if (!confirmDelete) return;
 
-      if (socket) {
+      if (useHttpFallback) {
+        await apiJson('/api/user/delete', 'POST', { persistentId });
+        handleAccountDeleted();
+      } else if (socket) {
         socket.emit('user:delete_account', { persistentId });
       } else {
         clearAccountLocally();
@@ -513,7 +542,11 @@ document.addEventListener('DOMContentLoaded', () => {
     clearReply();
     updateChatHeader();
     renderPeopleList(filterInput.value.trim().toLowerCase());
-    if (socket) socket.emit('room:switch', roomKey);
+    if (useHttpFallback) {
+      loadHttpMessages();
+    } else if (socket) {
+      socket.emit('room:switch', roomKey);
+    }
     if (window.innerWidth <= 800) closeSidebar();
   }
 
@@ -539,7 +572,11 @@ document.addEventListener('DOMContentLoaded', () => {
     intro.innerHTML = `${ICONS.lock} <span>Private 1-on-1 chat with <strong>${escapeHtml(user.username)}</strong> (${user.gender === 'female' ? 'Girl' : 'Boy'})</span>`;
     messagesContainer.appendChild(intro);
 
-    if (socket) socket.emit('dm:history', user.username);
+    if (useHttpFallback) {
+      loadHttpMessages();
+    } else if (socket) {
+      socket.emit('dm:history', user.username);
+    }
     if (window.innerWidth <= 800) closeSidebar();
   }
 
@@ -635,13 +672,140 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // ==========================================
-  // Socket.IO Connection & Events
+  // Socket.IO + Automatic HTTP/Neon Fallback (for Vercel)
   // ==========================================
+  let useHttpFallback = false;
+  let httpPollInterval = null;
+  let lastRenderedSignature = '';
+
+  async function apiJson(url, method = 'GET', body = null) {
+    const opts = {
+      method,
+      headers: { 'Content-Type': 'application/json' }
+    };
+    if (body) opts.body = JSON.stringify(body);
+    const res = await fetch(url, opts);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }
+
+  function renderHttpHistory(info, history) {
+    const sig = JSON.stringify((history || []).map(m => [m.id, m.reactions]));
+    if (sig === lastRenderedSignature) return;
+    lastRenderedSignature = sig;
+
+    const prevBottom = messagesContainer.scrollHeight - messagesContainer.scrollTop - messagesContainer.clientHeight < 60;
+    messagesContainer.innerHTML = '';
+    if (activeChat.type === 'room' && info) {
+      renderRoomBanner(info);
+    } else if (activeChat.type === 'dm') {
+      const intro = document.createElement('div');
+      intro.className = 'system-msg';
+      intro.innerHTML = `${ICONS.lock} <span>Private 1-on-1 chat with <strong>${escapeHtml(activeChat.name)}</strong></span>`;
+      messagesContainer.appendChild(intro);
+    }
+    if (history) history.forEach(m => appendMessage(m));
+    if (prevBottom || history?.length <= 20) scrollToBottom();
+  }
+
+  async function loadHttpMessages() {
+    try {
+      const q = activeChat.type === 'dm'
+        ? `type=dm&target=${encodeURIComponent(activeChat.name)}&me=${encodeURIComponent(currentUser.username)}`
+        : `type=room&target=${encodeURIComponent(activeChat.id)}`;
+      const data = await apiJson(`/api/messages?${q}`);
+      lastRenderedSignature = '';
+      renderHttpHistory(data.info, data.history);
+    } catch (e) {
+      console.error('HTTP messages load error:', e);
+    }
+  }
+
+  function startHttpPolling() {
+    if (httpPollInterval) clearInterval(httpPollInterval);
+    const pollTick = async () => {
+      try {
+        if (currentUser.username) {
+          const p = await apiJson('/api/presence', 'POST', { persistentId });
+          if (p.users) {
+            onlineUsers = p.users;
+            renderPeopleList(filterInput.value.trim().toLowerCase());
+          }
+          if (p.counts) updateRoomCounts(p.counts);
+
+          const q = activeChat.type === 'dm'
+            ? `type=dm&target=${encodeURIComponent(activeChat.name)}&me=${encodeURIComponent(currentUser.username)}`
+            : `type=room&target=${encodeURIComponent(activeChat.id)}`;
+          const data = await apiJson(`/api/messages?${q}`);
+          renderHttpHistory(data.info, data.history);
+        }
+      } catch (e) {
+        // Ignore transient polling errors
+      }
+    };
+    pollTick();
+    httpPollInterval = setInterval(pollTick, 2500);
+  }
+
+  async function enableHttpMode() {
+    if (useHttpFallback) return;
+    useHttpFallback = true;
+    if (socket) {
+      socket.disconnect();
+      socket = null;
+    }
+    try {
+      const res = await apiJson('/api/user/restore', 'POST', {
+        persistentId,
+        room: activeChat.type === 'room' ? activeChat.id : 'general'
+      });
+      if (res.found && res.profile) {
+        currentUser.id = res.profile.id;
+        currentUser.username = res.profile.username;
+        currentUser.avatar = normalizeAvatar(res.profile.avatar);
+        currentUser.gender = res.profile.gender;
+        currentUser.room = res.room;
+
+        localStorage.setItem('pc_username', res.profile.username);
+        localStorage.setItem('pc_avatar', currentUser.avatar);
+        localStorage.setItem('pc_gender', res.profile.gender);
+
+        renderMyFooterProfile();
+        profileModal.style.display = 'none';
+
+        activeChat.id = res.room;
+        activeChat.name = res.info.name;
+        activeChat.avatar = ROOM_ICONS[res.room] || 'icon:chat';
+        updateChatHeader();
+
+        lastRenderedSignature = '';
+        renderHttpHistory(res.info, res.history);
+        startHttpPolling();
+      } else {
+        openProfileSettings();
+      }
+    } catch (err) {
+      openProfileSettings();
+    }
+  }
+
   function connectSocket() {
-    socket = io();
+    if (typeof io === 'undefined') {
+      enableHttpMode();
+      return;
+    }
+    socket = io({ reconnectionAttempts: 1, timeout: 3000 });
     let isFirstConnect = true;
+    let socketConnectedOnce = false;
+
+    socket.on('connect_error', () => {
+      if (!socketConnectedOnce) {
+        enableHttpMode();
+      }
+    });
 
     socket.on('connect', () => {
+      socketConnectedOnce = true;
       if (isFirstConnect) {
         isFirstConnect = false;
         socket.emit('user:restore', {
@@ -882,7 +1046,24 @@ document.addEventListener('DOMContentLoaded', () => {
 
   cancelReply.addEventListener('click', clearReply);
 
-  function sendReaction(messageId, emoji) {
+  async function sendReaction(messageId, emoji) {
+    if (useHttpFallback) {
+      try {
+        const res = await apiJson('/api/messages/react', 'POST', {
+          persistentId,
+          messageId,
+          emoji,
+          type: activeChat.type,
+          target: activeChat.type === 'dm' ? activeChat.name : activeChat.id
+        });
+        const msgRow = document.getElementById(messageId);
+        if (msgRow && res.reactions) {
+          const reactionsWrap = msgRow.querySelector('.msg-reactions');
+          if (reactionsWrap) renderReactions(reactionsWrap, messageId, res.reactions);
+        }
+      } catch (e) {}
+      return;
+    }
     if (!socket) return;
     socket.emit('chat:react', {
       messageId,
@@ -973,7 +1154,19 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const delBtn = row.querySelector('.btn-delete-msg');
     if (delBtn) {
-      delBtn.addEventListener('click', () => {
+      delBtn.addEventListener('click', async () => {
+        if (useHttpFallback) {
+          try {
+            await apiJson('/api/messages/delete', 'POST', {
+              persistentId,
+              messageId: msg.id,
+              type: activeChat.type,
+              target: activeChat.type === 'dm' ? activeChat.name : activeChat.id
+            });
+            row.remove();
+          } catch (e) {}
+          return;
+        }
         if (!socket) return;
         socket.emit('chat:delete', {
           messageId: msg.id,
@@ -1021,16 +1214,16 @@ document.addEventListener('DOMContentLoaded', () => {
   // ==========================================
   // Message Sending & Media Composer
   // ==========================================
-  chatForm.addEventListener('submit', (e) => {
+  chatForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (!socket) {
+    if (!socket && !useHttpFallback) {
       showToast('Connecting to server, please wait...', 'info');
       return;
     }
     const text = msgInput.value.trim();
     if (!text && !currentAttachment) return;
 
-    if (isTyping) {
+    if (isTyping && socket) {
       isTyping = false;
       clearTimeout(typingTimeout);
       socket.emit('chat:typing', false);
@@ -1043,7 +1236,26 @@ document.addEventListener('DOMContentLoaded', () => {
       replyTo: activeReplyTarget || null
     };
 
-    if (activeChat.type === 'room') {
+    if (useHttpFallback) {
+      try {
+        const res = await apiJson('/api/messages', 'POST', {
+          persistentId,
+          type: activeChat.type,
+          target: activeChat.type === 'dm' ? activeChat.name : activeChat.id,
+          text: payload.text,
+          msgType: payload.type,
+          mediaData: payload.mediaData,
+          replyTo: payload.replyTo
+        });
+        if (res.message) {
+          appendMessage(res.message);
+          scrollToBottom();
+          if (window.soundEngine) window.soundEngine.playSent();
+        }
+      } catch (err) {
+        showToast('Failed to send message.', 'error');
+      }
+    } else if (activeChat.type === 'room') {
       socket.emit('chat:send', payload);
     } else {
       socket.emit('dm:send', {
@@ -1130,13 +1342,28 @@ document.addEventListener('DOMContentLoaded', () => {
         stream.getTracks().forEach(t => t.stop());
         const blob = new Blob(voiceChunks, { type: 'audio/webm' });
         const reader = new FileReader();
-        reader.onloadend = () => {
+        reader.onloadend = async () => {
           const payload = {
             text: 'Voice Note',
             type: 'audio',
             mediaData: reader.result
           };
-          if (activeChat.type === 'room') {
+          if (useHttpFallback) {
+            try {
+              const res = await apiJson('/api/messages', 'POST', {
+                persistentId,
+                type: activeChat.type,
+                target: activeChat.type === 'dm' ? activeChat.name : activeChat.id,
+                text: payload.text,
+                msgType: payload.type,
+                mediaData: payload.mediaData
+              });
+              if (res.message) {
+                appendMessage(res.message);
+                scrollToBottom();
+              }
+            } catch (e) {}
+          } else if (activeChat.type === 'room') {
             socket.emit('chat:send', payload);
           } else {
             socket.emit('dm:send', { toUsername: activeChat.name, ...payload });

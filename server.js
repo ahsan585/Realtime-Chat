@@ -15,7 +15,8 @@ const io = new Server(server, {
 const PORT = process.env.PORT || 3000;
 const dbReady = chatDb.init();
 
-// Serve static frontend files
+// Serve static frontend files & JSON body parsing
+app.use(express.json({ limit: '10mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Health check endpoint to verify Neon PostgreSQL connection
@@ -26,6 +27,210 @@ app.get('/api/health', async (req, res) => {
     database: chatDb.usePostgres ? 'neon-postgres' : 'local-json',
     hasDatabaseUrl: Boolean((process.env.DATABASE_URL || '').trim())
   });
+});
+
+// ==========================================
+// REST API Endpoints (for Vercel Serverless + Neon PostgreSQL)
+// ==========================================
+app.post('/api/user/restore', async (req, res) => {
+  await dbReady;
+  await chatDb.refreshFromPostgres();
+  const { persistentId, room = 'general' } = req.body || {};
+  const saved = persistentId ? chatDb.state.persistentUsers[persistentId] : null;
+  if (!saved) {
+    return res.json({ found: false });
+  }
+  const validRoom = ROOM_METADATA[room] ? room : 'general';
+  await chatDb.touchUserLastSeen(persistentId);
+  const profile = {
+    id: persistentId,
+    persistentId,
+    username: saved.username,
+    avatar: saved.avatar,
+    gender: saved.gender,
+    status: 'online',
+    room: validRoom
+  };
+  return res.json({
+    found: true,
+    profile,
+    room: validRoom,
+    info: ROOM_METADATA[validRoom],
+    history: (chatDb.state.rooms[validRoom] || []).filter(m => m.type !== 'system')
+  });
+});
+
+app.post('/api/user/join', async (req, res) => {
+  await dbReady;
+  await chatDb.refreshFromPostgres();
+  const { persistentId, avatar, gender = 'male', room = 'general' } = req.body || {};
+  const existing = persistentId ? chatDb.state.persistentUsers[persistentId] : null;
+  const assignedId = existing ? existing.username : await allocateUniqueUserId();
+  const validRoom = ROOM_METADATA[room] ? room : 'general';
+
+  const profile = {
+    id: persistentId || assignedId,
+    persistentId: persistentId || null,
+    username: assignedId,
+    avatar: avatar || 'icon:user',
+    gender: gender || 'male',
+    status: 'online',
+    room: validRoom
+  };
+
+  if (persistentId) {
+    await chatDb.upsertPersistentUser({
+      persistentId,
+      username: assignedId,
+      avatar: profile.avatar,
+      gender: profile.gender,
+      createdAt: existing?.createdAt || Date.now(),
+      lastSeen: Date.now()
+    });
+  }
+
+  return res.json({
+    room: validRoom,
+    info: ROOM_METADATA[validRoom],
+    history: (chatDb.state.rooms[validRoom] || []).filter(m => m.type !== 'system'),
+    currentUser: profile
+  });
+});
+
+app.post('/api/user/delete', async (req, res) => {
+  await dbReady;
+  const { persistentId } = req.body || {};
+  if (persistentId) {
+    await chatDb.deletePersistentUser(persistentId);
+  }
+  return res.json({ ok: true });
+});
+
+app.post('/api/presence', async (req, res) => {
+  await dbReady;
+  await chatDb.refreshFromPostgres();
+  const { persistentId } = req.body || {};
+  if (persistentId && chatDb.state.persistentUsers[persistentId]) {
+    await chatDb.touchUserLastSeen(persistentId);
+  }
+  const cutoff = Date.now() - 25000;
+  const onlineFromDb = Object.values(chatDb.state.persistentUsers)
+    .filter(u => (u.lastSeen || 0) >= cutoff)
+    .map(u => ({
+      id: u.persistentId,
+      persistentId: u.persistentId,
+      username: u.username,
+      avatar: u.avatar,
+      gender: u.gender,
+      status: 'online',
+      room: 'general'
+    }));
+  const merged = new Map();
+  for (const u of onlineFromDb) merged.set(u.username, u);
+  for (const u of activeUsers.values()) merged.set(u.username, u);
+
+  return res.json({
+    users: Array.from(merged.values()),
+    counts: getRoomCounts()
+  });
+});
+
+app.get('/api/messages', async (req, res) => {
+  await dbReady;
+  await chatDb.refreshFromPostgres();
+  const { type = 'room', target = 'general', me } = req.query;
+  if (type === 'dm' && me && target) {
+    const dmKey = getDMKey(me, target);
+    return res.json({ history: chatDb.state.directMessages[dmKey] || [] });
+  }
+  const validRoom = ROOM_METADATA[target] ? target : 'general';
+  return res.json({
+    room: validRoom,
+    info: ROOM_METADATA[validRoom],
+    history: (chatDb.state.rooms[validRoom] || []).filter(m => m.type !== 'system')
+  });
+});
+
+app.post('/api/messages', async (req, res) => {
+  await dbReady;
+  await chatDb.refreshFromPostgres();
+  const { persistentId, type = 'room', target = 'general', text, msgType = 'text', mediaData = null, replyTo = null } = req.body || {};
+  const user = persistentId ? chatDb.state.persistentUsers[persistentId] : null;
+  if (!user) return res.status(401).json({ error: 'User not found' });
+
+  const message = {
+    id: (type === 'dm' ? 'dm_' : 'msg_') + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
+    senderId: persistentId,
+    senderName: user.username,
+    avatar: user.avatar,
+    gender: user.gender,
+    toUsername: type === 'dm' ? target : undefined,
+    text: (text || '').trim().slice(0, 3000),
+    type: msgType || 'text',
+    mediaData: mediaData || null,
+    replyTo: replyTo || null,
+    reactions: {},
+    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    timestamp: Date.now()
+  };
+
+  if (type === 'dm') {
+    const dmKey = getDMKey(user.username, target);
+    await chatDb.saveMessage('dm', dmKey, message);
+  } else {
+    const validRoom = ROOM_METADATA[target] ? target : 'general';
+    await chatDb.saveMessage('room', validRoom, message);
+  }
+
+  return res.json({ ok: true, message });
+});
+
+app.post('/api/messages/react', async (req, res) => {
+  await dbReady;
+  await chatDb.refreshFromPostgres();
+  const { persistentId, messageId, emoji, type = 'room', target = 'general' } = req.body || {};
+  const user = persistentId ? chatDb.state.persistentUsers[persistentId] : null;
+  if (!user || !messageId || !emoji) return res.status(400).json({ error: 'Invalid request' });
+
+  const list = type === 'dm'
+    ? chatDb.state.directMessages[getDMKey(user.username, target)]
+    : chatDb.state.rooms[target];
+  if (!list) return res.status(404).json({ error: 'Not found' });
+
+  const msg = list.find(m => m.id === messageId);
+  if (!msg) return res.status(404).json({ error: 'Message not found' });
+
+  if (!msg.reactions) msg.reactions = {};
+  if (!msg.reactions[emoji]) msg.reactions[emoji] = [];
+  const idx = msg.reactions[emoji].indexOf(user.username);
+  if (idx > -1) {
+    msg.reactions[emoji].splice(idx, 1);
+    if (msg.reactions[emoji].length === 0) delete msg.reactions[emoji];
+  } else {
+    msg.reactions[emoji].push(user.username);
+  }
+  await chatDb.updateMessageReactions(messageId, msg.reactions);
+  return res.json({ ok: true, reactions: msg.reactions });
+});
+
+app.post('/api/messages/delete', async (req, res) => {
+  await dbReady;
+  await chatDb.refreshFromPostgres();
+  const { persistentId, messageId, type = 'room', target = 'general' } = req.body || {};
+  const user = persistentId ? chatDb.state.persistentUsers[persistentId] : null;
+  if (!user || !messageId) return res.status(400).json({ error: 'Invalid request' });
+
+  const list = type === 'dm'
+    ? chatDb.state.directMessages[getDMKey(user.username, target)]
+    : chatDb.state.rooms[target];
+  if (!list) return res.status(404).json({ error: 'Not found' });
+
+  const idx = list.findIndex(m => m.id === messageId && m.senderName === user.username);
+  if (idx === -1) return res.status(403).json({ error: 'Not allowed' });
+
+  list.splice(idx, 1);
+  await chatDb.deleteMessage(messageId);
+  return res.json({ ok: true, messageId });
 });
 
 // Active Connected Sockets: socketId -> { id, username, avatar, gender, status, room }
@@ -59,8 +264,8 @@ function getDMKey(nameA, nameB) {
   return [nameA, nameB].sort().join('___');
 }
 
-function allocateUniqueUserId() {
-  return chatDb.allocateUniqueUserId();
+async function allocateUniqueUserId() {
+  return await chatDb.allocateUniqueUserId();
 }
 
 io.on('connection', (socket) => {
@@ -121,9 +326,9 @@ io.on('connection', (socket) => {
   });
 
   // Silent rejoin on brief socket reconnect
-  socket.on('user:rejoin_silent', ({ persistentId, username, avatar, gender = 'male', room = 'general' }) => {
+  socket.on('user:rejoin_silent', async ({ persistentId, username, avatar, gender = 'male', room = 'general' }) => {
     const existing = persistentId ? chatDb.state.persistentUsers[persistentId] : null;
-    const assignedId = existing ? existing.username : (username || allocateUniqueUserId());
+    const assignedId = existing ? existing.username : (username || await allocateUniqueUserId());
     const validRoom = ROOM_METADATA[room] ? room : 'general';
 
     const userProfile = {
@@ -159,9 +364,9 @@ io.on('connection', (socket) => {
   // ==========================================
   // New User Join (first time, assigns a permanent unique ID never given to anyone else)
   // ==========================================
-  socket.on('user:join', ({ persistentId, avatar, gender = 'male', room = 'general' }) => {
+  socket.on('user:join', async ({ persistentId, avatar, gender = 'male', room = 'general' }) => {
     const existing = persistentId ? chatDb.state.persistentUsers[persistentId] : null;
-    const assignedId = existing ? existing.username : allocateUniqueUserId();
+    const assignedId = existing ? existing.username : await allocateUniqueUserId();
     const validRoom = ROOM_METADATA[room] ? room : 'general';
 
     const userProfile = {
