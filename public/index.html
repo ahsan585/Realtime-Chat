@@ -3,43 +3,87 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>PulseChat — Free Real-Time Chat & Video Call</title>
-  <meta name="description" content="Chat, meet people, and enjoy free 1-on-1 video calls with clean modern design and JSON database persistence.">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>💬</text></svg>">
+  <title>PulseChat — Real-Time Chat & Video Call</title>
+  <meta name="description" content="Clean, simple white and light blue real-time chatting and video calling web app.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22%232563eb%22><path d=%22M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z%22/></svg>">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 
+  <!-- Toast Notifications Container -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <!-- Mobile Sidebar Backdrop -->
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
   <!-- Main Chat Application Container -->
   <div class="app-container">
-    
+
     <!-- Sidebar -->
     <aside class="sidebar" id="sidebar">
       <!-- App Brand -->
       <div class="sidebar-header">
         <div class="brand">
-          <div class="brand-logo">⚡</div>
+          <div class="brand-logo">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+            </svg>
+          </div>
           <div class="brand-text">
             <h2>PulseChat</h2>
-            <span class="live-status"><span class="status-dot"></span> Online</span>
+            <span class="live-status"><span class="status-dot"></span> Connected</span>
           </div>
+        </div>
+        <button type="button" class="btn-icon sidebar-close-btn" id="sidebar-close-btn" title="Close Menu" aria-label="Close Menu">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Segmented Navigation Tabs: Channels vs People Online -->
+      <div class="sidebar-tabs-wrap">
+        <div class="sidebar-tabs">
+          <button type="button" class="tab-btn active" id="tab-rooms-btn">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path>
+            </svg>
+            <span>Channels</span>
+          </button>
+          <button type="button" class="tab-btn" id="tab-people-btn">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+              <circle cx="9" cy="7" r="4"></circle>
+              <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+              <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+            </svg>
+            <span>People</span>
+            <span class="tab-count-pill" id="people-count-badge">0</span>
+          </button>
         </div>
       </div>
 
-      <!-- Navigation Tabs: Channels vs People Online -->
-      <div class="sidebar-tabs">
-        <button class="tab-btn active" id="tab-rooms-btn">💬 Channels</button>
-        <button class="tab-btn" id="tab-people-btn">👥 People Online (<span id="people-count-badge">0</span>)</button>
+      <!-- Search Box -->
+      <div class="search-box">
+        <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="11" cy="11" r="8"></circle>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+        </svg>
+        <input type="text" id="filter-input" placeholder="Search rooms or people...">
+        <button type="button" class="search-clear-btn" id="search-clear-btn" title="Clear search" style="display:none;">&times;</button>
       </div>
 
       <!-- Tab 1: Channels / Rooms View -->
       <div class="tab-pane active" id="pane-rooms">
-        <div class="search-box">
-          <input type="text" id="filter-input" placeholder="Search chats...">
-        </div>
-        <div class="list-container" id="rooms-list">
+        <div class="list-section-label">Public Rooms</div>
+        <div class="list-container rooms-compact" id="rooms-list">
           <div class="list-item active" data-room="general">
-            <div class="item-icon">💬</div>
+            <div class="item-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+              </svg>
+            </div>
             <div class="item-info">
               <span class="item-title">General Hub</span>
               <span class="item-subtitle">Public group for everyone</span>
@@ -47,7 +91,12 @@
             <span class="badge" id="count-general">0</span>
           </div>
           <div class="list-item" data-room="techtalk">
-            <div class="item-icon">⚡</div>
+            <div class="item-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="16 18 22 12 16 6"></polyline>
+                <polyline points="8 6 2 12 8 18"></polyline>
+              </svg>
+            </div>
             <div class="item-info">
               <span class="item-title">Tech & Dev</span>
               <span class="item-subtitle">Tech, coding & ideas</span>
@@ -55,7 +104,15 @@
             <span class="badge" id="count-techtalk">0</span>
           </div>
           <div class="list-item" data-room="random">
-            <div class="item-icon">🎉</div>
+            <div class="item-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 8h1a4 4 0 0 1 0 8h-1"></path>
+                <path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"></path>
+                <line x1="6" y1="1" x2="6" y2="4"></line>
+                <line x1="10" y1="1" x2="10" y2="4"></line>
+                <line x1="14" y1="1" x2="14" y2="4"></line>
+              </svg>
+            </div>
             <div class="item-info">
               <span class="item-title">Random Lounge</span>
               <span class="item-subtitle">Chit-chat, jokes & chill</span>
@@ -63,7 +120,15 @@
             <span class="badge" id="count-random">0</span>
           </div>
           <div class="list-item" data-room="creative">
-            <div class="item-icon">🎨</div>
+            <div class="item-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="13.5" cy="6.5" r=".5"></circle>
+                <circle cx="17.5" cy="10.5" r=".5"></circle>
+                <circle cx="8.5" cy="7.5" r=".5"></circle>
+                <circle cx="6.5" cy="12.5" r=".5"></circle>
+                <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"></path>
+              </svg>
+            </div>
             <div class="item-info">
               <span class="item-title">Creative Hub</span>
               <span class="item-subtitle">Art, music & hobbies</span>
@@ -71,14 +136,36 @@
             <span class="badge" id="count-creative">0</span>
           </div>
         </div>
+
+        <div class="list-section-label sidebar-online-label">
+          <span>Online Now</span>
+          <span class="badge" id="sidebar-online-count">0</span>
+        </div>
+        <div class="list-container" id="sidebar-online-list">
+          <!-- Online users rendered here -->
+        </div>
       </div>
 
-      <!-- Tab 2: Online People (Boys & Girls Meet & Connect) -->
+      <!-- Tab 2: Online People -->
       <div class="tab-pane" id="pane-people">
         <div class="gender-filter-bar">
-          <button class="filter-pill active" data-filter="all">All</button>
-          <button class="filter-pill" data-filter="male">👦 Boys</button>
-          <button class="filter-pill" data-filter="female">👧 Girls</button>
+          <button type="button" class="filter-pill active" data-filter="all">All</button>
+          <button type="button" class="filter-pill" data-filter="male">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <circle cx="10" cy="14" r="5"></circle>
+              <line x1="19" y1="5" x2="13.6" y2="10.4"></line>
+              <polyline points="15 5 19 5 19 9"></polyline>
+            </svg>
+            Boys
+          </button>
+          <button type="button" class="filter-pill" data-filter="female">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <circle cx="12" cy="9" r="5"></circle>
+              <line x1="12" y1="14" x2="12" y2="21"></line>
+              <line x1="9" y1="18" x2="15" y2="18"></line>
+            </svg>
+            Girls
+          </button>
         </div>
         <div class="list-container" id="people-list">
           <!-- Dynamically populated -->
@@ -87,16 +174,31 @@
 
       <!-- Current User Profile Footer -->
       <div class="sidebar-user-footer">
-        <div class="user-profile-summary">
-          <div class="avatar-preview-circle" id="my-avatar-display">👦</div>
+        <div class="user-profile-summary" id="my-profile-trigger" title="Edit your profile">
+          <div class="avatar-preview-circle" id="my-avatar-display">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+              <circle cx="12" cy="7" r="4"></circle>
+            </svg>
+          </div>
           <div class="user-meta-info">
             <span class="my-display-name" id="my-username-display">Guest</span>
-            <span class="my-gender-tag" id="my-gender-display">👦 Ladka</span>
+            <span class="my-gender-tag" id="my-gender-display">Boy</span>
           </div>
         </div>
         <div class="footer-control-btns">
-          <button class="btn-icon" id="sound-btn" title="Sound Effects">🔔</button>
-          <button class="btn-icon" id="settings-btn" title="Change Profile / Photo">⚙️</button>
+          <button type="button" class="btn-icon" id="sound-btn" title="Toggle Sound Effects">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+            </svg>
+          </button>
+          <button type="button" class="btn-icon" id="settings-btn" title="Profile & Settings">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+          </button>
         </div>
       </div>
     </aside>
@@ -106,22 +208,36 @@
       <!-- Chat Header -->
       <header class="chat-topbar">
         <div class="topbar-left">
-          <button class="mobile-toggle-btn" id="mobile-toggle">☰</button>
-          <div class="chat-target-avatar" id="active-chat-avatar">💬</div>
+          <button type="button" class="mobile-toggle-btn" id="mobile-toggle" title="Open Menu">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <line x1="3" y1="6" x2="21" y2="6"></line>
+              <line x1="3" y1="12" x2="21" y2="12"></line>
+              <line x1="3" y1="18" x2="21" y2="18"></line>
+            </svg>
+          </button>
+          <div class="chat-target-avatar" id="active-chat-avatar">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+            </svg>
+          </div>
           <div class="chat-target-details">
             <h3 id="active-chat-title">General Hub</h3>
-            <span class="chat-target-sub" id="active-chat-sub">Global community room</span>
+            <span class="chat-target-sub" id="active-chat-sub">Public Group Room</span>
           </div>
         </div>
 
         <div class="topbar-actions">
-          <!-- Video Call Button (Free 1-on-1 Call) -->
-          <button class="btn-call" id="header-call-btn" title="Start Free Video Call">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <button type="button" class="btn-topbar-ghost" id="btn-scroll-bottom" title="Jump to latest messages">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+          <button type="button" class="btn-call" id="header-call-btn" title="Start Free Video Call">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
               <polygon points="23 7 16 12 23 17 23 7"></polygon>
               <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
             </svg>
-            <span>Free Video Call</span>
+            <span>Video Call</span>
           </button>
         </div>
       </header>
@@ -141,29 +257,65 @@
       <footer class="chat-bottom-bar">
         <!-- Reply Bar preview -->
         <div class="reply-bar" id="reply-bar" style="display: none;">
-          <span id="reply-text">Replying...</span>
-          <button id="cancel-reply" class="btn-close-sm">&times;</button>
+          <div class="reply-bar-accent"></div>
+          <div class="reply-bar-content">
+            <span class="reply-bar-label" id="reply-author">Replying</span>
+            <span class="reply-bar-snippet" id="reply-text">Message...</span>
+          </div>
+          <button type="button" id="cancel-reply" class="btn-close-sm" title="Cancel reply">&times;</button>
         </div>
 
         <!-- Attachment Preview Bar -->
         <div class="attachment-bar" id="attachment-bar" style="display: none;">
           <img src="" id="attachment-img-preview" alt="Preview">
-          <span id="attachment-filename">file.png</span>
-          <button id="remove-attachment" class="btn-close-sm">&times;</button>
+          <div class="attachment-meta">
+            <span id="attachment-filename">file.png</span>
+            <small>Ready to send</small>
+          </div>
+          <button type="button" id="remove-attachment" class="btn-close-sm" title="Remove attachment">&times;</button>
+        </div>
+
+        <!-- Voice Recording Banner -->
+        <div class="recording-bar" id="recording-bar" style="display: none;">
+          <span class="rec-dot"></span>
+          <span>Recording voice note... <strong id="recording-timer">00:00</strong></span>
+          <button type="button" class="btn-rec-stop" id="stop-recording-btn">Send Voice</button>
         </div>
 
         <!-- Chat Form -->
         <form class="composer-form" id="chat-form" autocomplete="off">
           <input type="file" id="media-file-input" accept="image/*" style="display: none;">
-          
-          <button type="button" class="composer-icon-btn" id="attach-file-btn" title="Send Image">📎</button>
-          <button type="button" class="composer-icon-btn" id="voice-record-btn" title="Voice Note">🎙️</button>
-          
-          <input type="text" id="msg-input" class="composer-text-input" placeholder="Type a message... (Enter to send)" maxlength="2000">
 
-          <button type="button" class="composer-icon-btn" id="emoji-btn" title="Add Emoji">😊</button>
-          <button type="submit" class="composer-send-btn" title="Send Message">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <button type="button" class="composer-icon-btn" id="attach-file-btn" title="Send Image">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+              <circle cx="8.5" cy="8.5" r="1.5"></circle>
+              <polyline points="21 15 16 10 5 21"></polyline>
+            </svg>
+          </button>
+
+          <button type="button" class="composer-icon-btn" id="voice-record-btn" title="Record Voice Note">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+              <line x1="12" y1="19" x2="12" y2="23"></line>
+              <line x1="8" y1="23" x2="16" y2="23"></line>
+            </svg>
+          </button>
+
+          <input type="text" id="msg-input" class="composer-text-input" placeholder="Type a message..." maxlength="2000">
+
+          <button type="button" class="composer-icon-btn" id="emoji-btn" title="Add Emoji">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"></circle>
+              <path d="M8 14s1.5 2 4 2 4-2 4-2"></path>
+              <line x1="9" y1="9" x2="9.01" y2="9"></line>
+              <line x1="15" y1="9" x2="15.01" y2="9"></line>
+            </svg>
+          </button>
+
+          <button type="submit" class="composer-send-btn" id="send-msg-btn" title="Send Message">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <line x1="22" y1="2" x2="11" y2="13"></line>
               <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
             </svg>
@@ -178,105 +330,157 @@
     </main>
   </div>
 
-  <!-- User Profile Setup Modal (Clean & Simple) -->
+  <!-- User Profile Setup / Settings Modal -->
   <div class="modal-backdrop" id="profile-modal" style="display:none;">
     <div class="simple-modal-card">
+      <button type="button" class="modal-close-btn" id="btn-close-profile-modal" title="Close" style="display:none;">&times;</button>
       <div class="modal-title-box">
-        <h2>Welcome to PulseChat</h2>
+        <div class="modal-brand-badge">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+          </svg>
+        </div>
+        <h2 id="profile-modal-heading">Welcome to PulseChat</h2>
         <p>Set up your profile to start chatting and video calling</p>
       </div>
 
-      <!-- Avatar Section: File Upload or Preset -->
+      <!-- Avatar Section: File Upload or Icon Preset -->
       <div class="form-group avatar-selection-group">
         <label>Your Profile Photo</label>
         <div class="avatar-upload-row">
-          <div class="avatar-circle-display" id="modal-avatar-preview">👦</div>
+          <div class="avatar-circle-display" id="modal-avatar-preview"></div>
           <div class="avatar-upload-actions">
             <input type="file" id="avatar-file-input" accept="image/*" style="display: none;">
-            <button type="button" class="btn-secondary" id="choose-avatar-file-btn">📁 Upload Your Photo</button>
-            <span class="upload-hint">Upload custom photo or pick an avatar below:</span>
+            <button type="button" class="btn-secondary" id="choose-avatar-file-btn">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+              Upload Photo
+            </button>
+            <span class="upload-hint">Upload a photo or pick an icon avatar below</span>
           </div>
         </div>
 
         <div class="preset-avatar-row" id="preset-avatars">
-          <div class="preset-avatar active" data-avatar="👦">👦</div>
-          <div class="preset-avatar" data-avatar="👧">👧</div>
-          <div class="preset-avatar" data-avatar="🚀">🚀</div>
-          <div class="preset-avatar" data-avatar="⚡">⚡</div>
-          <div class="preset-avatar" data-avatar="🦊">🦊</div>
-          <div class="preset-avatar" data-avatar="🎧">🎧</div>
-          <div class="preset-avatar" data-avatar="👑">👑</div>
-          <div class="preset-avatar" data-avatar="🌟">🌟</div>
+          <button type="button" class="preset-avatar active" data-avatar="icon:user" title="User"></button>
+          <button type="button" class="preset-avatar" data-avatar="icon:smile" title="Smile"></button>
+          <button type="button" class="preset-avatar" data-avatar="icon:zap" title="Spark"></button>
+          <button type="button" class="preset-avatar" data-avatar="icon:star" title="Star"></button>
+          <button type="button" class="preset-avatar" data-avatar="icon:heart" title="Heart"></button>
+          <button type="button" class="preset-avatar" data-avatar="icon:music" title="Music"></button>
+          <button type="button" class="preset-avatar" data-avatar="icon:globe" title="Globe"></button>
+          <button type="button" class="preset-avatar" data-avatar="icon:shield" title="Shield"></button>
         </div>
       </div>
 
-      <!-- Gender Selection (Ladka / Ladki) -->
+      <!-- Gender Selection -->
       <div class="form-group">
         <label>I am a:</label>
         <div class="gender-toggle-row">
           <button type="button" class="gender-choice-btn active" data-gender="male" id="gender-male-btn">
-            👦 Ladka (Boy)
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <circle cx="10" cy="14" r="5"></circle>
+              <line x1="19" y1="5" x2="13.6" y2="10.4"></line>
+              <polyline points="15 5 19 5 19 9"></polyline>
+            </svg>
+            Ladka (Boy)
           </button>
           <button type="button" class="gender-choice-btn" data-gender="female" id="gender-female-btn">
-            👧 Ladki (Girl)
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <circle cx="12" cy="9" r="5"></circle>
+              <line x1="12" y1="14" x2="12" y2="21"></line>
+              <line x1="9" y1="18" x2="15" y2="18"></line>
+            </svg>
+            Ladki (Girl)
           </button>
         </div>
       </div>
 
-      <!-- Username Input -->
+      <!-- Specific Unique ID (Auto-assigned on first visit, never shared) -->
       <div class="form-group">
-        <div class="label-with-action">
-          <label for="name-input">Display Name</label>
-          <button type="button" class="btn-text" id="btn-random-name">🎲 Random Name</button>
+        <label>Your Specific ID</label>
+        <div class="assigned-id-box">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+            <circle cx="9" cy="10" r="2"></circle>
+            <path d="M15 8h2"></path>
+            <path d="M15 12h2"></path>
+            <path d="M7 16h10"></path>
+          </svg>
+          <span id="assigned-id-display">Auto-assigned on first join (permanent & unique)</span>
         </div>
-        <input type="text" id="name-input" class="simple-input" placeholder="Enter your name (e.g. Ahsan, Sarah...)" maxlength="25">
       </div>
 
       <!-- Submit Button -->
-      <button type="button" class="btn-primary-block" id="btn-save-profile">Enter Chat & Connect 🚀</button>
+      <button type="button" class="btn-primary-block" id="btn-save-profile">Enter Chat & Connect</button>
 
-      <!-- Delete Account Section (shown only to existing/returning users) -->
+      <!-- Delete Account Section -->
       <div class="delete-account-section" id="delete-account-section" style="display:none;">
         <hr class="divider-line">
-        <p class="delete-warning-text">&#9888;&#65039; Account delete karne se tumhara profile hamesha ke liye hat jayega aur doosre devices par bhi logout ho jaoge.</p>
-        <button type="button" class="btn-danger-block" id="btn-delete-account">&#128465;&#65039; Delete My Account</button>
+        <p class="delete-warning-text">Deleting your account will permanently remove your profile and log you out.</p>
+        <button type="button" class="btn-danger-block" id="btn-delete-account">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+          </svg>
+          Delete My Account
+        </button>
       </div>
     </div>
+  </div>
+
+  <!-- Image Lightbox Modal -->
+  <div class="lightbox-modal" id="lightbox-modal" style="display: none;">
+    <button type="button" class="lightbox-close" id="lightbox-close" title="Close">&times;</button>
+    <img src="" alt="Full Preview" id="lightbox-img">
   </div>
 
   <!-- Video Call Fullscreen Overlay -->
   <div class="video-call-overlay" id="video-call-modal" style="display: none;">
     <div class="video-call-container">
-      <!-- Remote Peer Big Video -->
       <video id="remote-video" class="remote-video-screen" autoplay playsinline></video>
-      
-      <!-- Fallback Avatar screen if remote camera is disabled -->
+
       <div class="video-placeholder" id="remote-placeholder" style="display: none;">
-        <div class="placeholder-avatar" id="remote-call-avatar">👧</div>
+        <div class="placeholder-avatar" id="remote-call-avatar"></div>
         <h3 id="remote-call-name">User Name</h3>
         <p>Connected via WebRTC Free Call</p>
       </div>
 
-      <!-- Local Self Video (Picture-in-Picture) -->
       <div class="local-video-box">
         <video id="local-video" class="local-video-screen" autoplay playsinline muted></video>
         <span class="local-video-label">You</span>
       </div>
 
-      <!-- Call Info Header -->
       <div class="call-top-bar">
         <div class="call-user-info">
-          <span class="call-live-badge">● LIVE CALL</span>
+          <span class="call-live-badge">LIVE CALL</span>
           <span id="call-partner-title">In Call with User</span>
         </div>
         <div class="call-timer" id="call-timer">00:00</div>
       </div>
 
-      <!-- Call Control Buttons -->
       <div class="call-controls">
-        <button class="call-ctrl-btn" id="btn-toggle-mic" title="Mute/Unmute Mic">🎤</button>
-        <button class="call-ctrl-btn" id="btn-toggle-cam" title="Turn Camera On/Off">📹</button>
-        <button class="call-ctrl-btn btn-hangup" id="btn-end-call" title="End Call">📞</button>
+        <button type="button" class="call-ctrl-btn" id="btn-toggle-mic" title="Mute/Unmute Mic">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+            <line x1="12" y1="19" x2="12" y2="23"></line>
+            <line x1="8" y1="23" x2="16" y2="23"></line>
+          </svg>
+        </button>
+        <button type="button" class="call-ctrl-btn" id="btn-toggle-cam" title="Turn Camera On/Off">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+            <polygon points="23 7 16 12 23 17 23 7"></polygon>
+            <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
+          </svg>
+        </button>
+        <button type="button" class="call-ctrl-btn btn-hangup" id="btn-end-call" title="End Call">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path>
+          </svg>
+        </button>
       </div>
     </div>
   </div>
@@ -285,13 +489,13 @@
   <div class="incoming-call-dialog" id="incoming-call-dialog" style="display: none;">
     <div class="incoming-call-box">
       <div class="caller-avatar-ring">
-        <div class="caller-avatar" id="incoming-caller-avatar">👧</div>
+        <div class="caller-avatar" id="incoming-caller-avatar"></div>
       </div>
       <h3 id="incoming-caller-name">Sarah</h3>
       <p>Incoming Free Video Call...</p>
       <div class="incoming-call-actions">
-        <button class="call-action-btn btn-decline" id="btn-decline-call">✖ Decline</button>
-        <button class="call-action-btn btn-accept" id="btn-accept-call">📞 Accept</button>
+        <button type="button" class="call-action-btn btn-decline" id="btn-decline-call">Decline</button>
+        <button type="button" class="call-action-btn btn-accept" id="btn-accept-call">Accept</button>
       </div>
     </div>
   </div>

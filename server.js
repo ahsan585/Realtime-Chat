@@ -1,8 +1,9 @@
+require('dotenv').config();
 const express = require('express');
 const http = require('http');
 const path = require('path');
-const fs = require('fs');
 const { Server } = require('socket.io');
+const chatDb = require('./db');
 
 const app = express();
 const server = http.createServer(app);
@@ -12,54 +13,6 @@ const io = new Server(server, {
 });
 
 const PORT = process.env.PORT || 3000;
-const DB_PATH = path.join(__dirname, 'db.json');
-
-// ==========================================
-// Database Helper (db.json persistence)
-// ==========================================
-function loadDB() {
-  try {
-    if (!fs.existsSync(DB_PATH)) {
-      const initialData = {
-        // persistentUsers: keyed by permanent userId (UUID)
-        persistentUsers: {},
-        // users: keyed by username (legacy/online tracking)
-        users: {},
-        rooms: {
-          general: [],
-          techtalk: [],
-          random: [],
-          creative: []
-        },
-        directMessages: {}
-      };
-      fs.writeFileSync(DB_PATH, JSON.stringify(initialData, null, 2), 'utf-8');
-      return initialData;
-    }
-    const raw = fs.readFileSync(DB_PATH, 'utf-8');
-    const parsed = JSON.parse(raw);
-    // Migrate old db without persistentUsers field
-    if (!parsed.persistentUsers) parsed.persistentUsers = {};
-    return parsed;
-  } catch (err) {
-    console.error('Error loading db.json:', err);
-    return { persistentUsers: {}, users: {}, rooms: { general: [] }, directMessages: {} };
-  }
-}
-
-let db = loadDB();
-
-let saveTimeout = null;
-function saveDB() {
-  if (saveTimeout) clearTimeout(saveTimeout);
-  saveTimeout = setTimeout(() => {
-    try {
-      fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2), 'utf-8');
-    } catch (err) {
-      console.error('Error saving to db.json:', err);
-    }
-  }, 300);
-}
 
 // Serve static frontend files
 app.use(express.static(path.join(__dirname, 'public')));
@@ -95,6 +48,10 @@ function getDMKey(nameA, nameB) {
   return [nameA, nameB].sort().join('___');
 }
 
+function allocateUniqueUserId() {
+  return chatDb.allocateUniqueUserId();
+}
+
 io.on('connection', (socket) => {
   console.log(`[Connected] Socket ID: ${socket.id}`);
 
@@ -114,7 +71,7 @@ io.on('connection', (socket) => {
       return;
     }
 
-    const saved = db.persistentUsers[persistentId];
+    const saved = chatDb.state.persistentUsers[persistentId];
     if (!saved) {
       socket.emit('user:restore_result', { found: false });
       return;
@@ -134,35 +91,45 @@ io.on('connection', (socket) => {
     activeUsers.set(socket.id, userProfile);
 
     // Update lastSeen in db
-    db.persistentUsers[persistentId].lastSeen = Date.now();
-    saveDB();
+    chatDb.touchUserLastSeen(persistentId);
 
     socket.join(validRoom);
-    if (!db.rooms[validRoom]) db.rooms[validRoom] = [];
-
-    const genderTag = userProfile.gender === 'female' ? '👧' : '👦';
-    const sysMsg = {
-      id: 'sys_' + Date.now(),
-      type: 'system',
-      text: `${genderTag} ${saved.username} rejoined the chat`,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      timestamp: Date.now()
-    };
-    db.rooms[validRoom].push(sysMsg);
-    if (db.rooms[validRoom].length > 150) db.rooms[validRoom].shift();
-    saveDB();
+    if (!chatDb.state.rooms[validRoom]) chatDb.state.rooms[validRoom] = [];
 
     socket.emit('user:restore_result', {
       found: true,
       profile: userProfile,
       room: validRoom,
       info: ROOM_METADATA[validRoom],
-      history: db.rooms[validRoom] || []
+      history: (chatDb.state.rooms[validRoom] || []).filter(m => m.type !== 'system')
     });
 
     io.emit('users:all', getAllActiveUsers());
     io.to(validRoom).emit('room:users', getRoomUsers(validRoom));
-    socket.to(validRoom).emit('chat:message', sysMsg);
+    io.emit('rooms:counts', getRoomCounts());
+  });
+
+  // Silent rejoin on brief socket reconnect
+  socket.on('user:rejoin_silent', ({ persistentId, username, avatar, gender = 'male', room = 'general' }) => {
+    const existing = persistentId ? chatDb.state.persistentUsers[persistentId] : null;
+    const assignedId = existing ? existing.username : (username || allocateUniqueUserId());
+    const validRoom = ROOM_METADATA[room] ? room : 'general';
+
+    const userProfile = {
+      id: socket.id,
+      persistentId: persistentId || null,
+      username: assignedId,
+      avatar: avatar || 'icon:user',
+      gender: gender || 'male',
+      status: 'online',
+      room: validRoom
+    };
+
+    activeUsers.set(socket.id, userProfile);
+    socket.join(validRoom);
+
+    io.emit('users:all', getAllActiveUsers());
+    io.to(validRoom).emit('room:users', getRoomUsers(validRoom));
     io.emit('rooms:counts', getRoomCounts());
   });
 
@@ -172,35 +139,25 @@ io.on('connection', (socket) => {
   socket.on('user:delete_account', ({ persistentId }) => {
     if (!persistentId) return;
 
-    const saved = db.persistentUsers[persistentId];
-    const username = saved ? saved.username : null;
-
-    // Remove from persistentUsers
-    delete db.persistentUsers[persistentId];
-
-    // Remove from username users index too
-    if (username && db.users[username]) {
-      delete db.users[username];
-    }
-
-    saveDB();
+    const username = chatDb.deletePersistentUser(persistentId);
     console.log(`[Account Deleted] persistentId: ${persistentId}, username: ${username}`);
 
     socket.emit('user:account_deleted');
   });
 
   // ==========================================
-  // New User Join (first time, creates persistentId entry)
+  // New User Join (first time, assigns a permanent unique ID never given to anyone else)
   // ==========================================
-  socket.on('user:join', ({ persistentId, username, avatar, gender = 'male', room = 'general' }) => {
-    const cleanUsername = (username || 'User_' + socket.id.substr(0, 4)).trim().slice(0, 30);
+  socket.on('user:join', ({ persistentId, avatar, gender = 'male', room = 'general' }) => {
+    const existing = persistentId ? chatDb.state.persistentUsers[persistentId] : null;
+    const assignedId = existing ? existing.username : allocateUniqueUserId();
     const validRoom = ROOM_METADATA[room] ? room : 'general';
 
     const userProfile = {
       id: socket.id,
       persistentId: persistentId || null,
-      username: cleanUsername,
-      avatar: avatar || '👦',
+      username: assignedId,
+      avatar: avatar || 'icon:user',
       gender: gender || 'male',
       status: 'online',
       room: validRoom
@@ -210,51 +167,52 @@ io.on('connection', (socket) => {
 
     // Save / update persistent profile by persistentId
     if (persistentId) {
-      db.persistentUsers[persistentId] = {
+      chatDb.upsertPersistentUser({
         persistentId,
-        username: cleanUsername,
+        username: assignedId,
         avatar: userProfile.avatar,
         gender: userProfile.gender,
-        createdAt: db.persistentUsers[persistentId]?.createdAt || Date.now(),
+        createdAt: existing?.createdAt || Date.now(),
         lastSeen: Date.now()
-      };
+      });
     }
 
-    // Also update username index
-    db.users[cleanUsername] = {
-      username: cleanUsername,
-      avatar: userProfile.avatar,
-      gender: userProfile.gender,
-      lastSeen: Date.now()
-    };
-    saveDB();
-
     socket.join(validRoom);
-    if (!db.rooms[validRoom]) db.rooms[validRoom] = [];
-
-    const genderTag = userProfile.gender === 'female' ? '👧' : '👦';
-    const sysMsg = {
-      id: 'sys_' + Date.now(),
-      type: 'system',
-      text: `${genderTag} ${cleanUsername} joined the chat`,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      timestamp: Date.now()
-    };
-
-    db.rooms[validRoom].push(sysMsg);
-    if (db.rooms[validRoom].length > 150) db.rooms[validRoom].shift();
-    saveDB();
+    if (!chatDb.state.rooms[validRoom]) chatDb.state.rooms[validRoom] = [];
 
     socket.emit('room:joined', {
       room: validRoom,
       info: ROOM_METADATA[validRoom],
-      history: db.rooms[validRoom] || [],
+      history: (chatDb.state.rooms[validRoom] || []).filter(m => m.type !== 'system'),
       currentUser: userProfile
     });
 
     io.emit('users:all', getAllActiveUsers());
     io.to(validRoom).emit('room:users', getRoomUsers(validRoom));
-    socket.to(validRoom).emit('chat:message', sysMsg);
+    io.emit('rooms:counts', getRoomCounts());
+  });
+
+  // Silent rejoin on brief socket reconnect
+  socket.on('user:rejoin_silent', ({ persistentId, username, avatar, gender = 'male', room = 'general' }) => {
+    const existing = persistentId ? db.persistentUsers[persistentId] : null;
+    const assignedId = existing ? existing.username : (username || allocateUniqueUserId());
+    const validRoom = ROOM_METADATA[room] ? room : 'general';
+
+    const userProfile = {
+      id: socket.id,
+      persistentId: persistentId || null,
+      username: assignedId,
+      avatar: avatar || 'icon:user',
+      gender: gender || 'male',
+      status: 'online',
+      room: validRoom
+    };
+
+    activeUsers.set(socket.id, userProfile);
+    socket.join(validRoom);
+
+    io.emit('users:all', getAllActiveUsers());
+    io.to(validRoom).emit('room:users', getRoomUsers(validRoom));
     io.emit('rooms:counts', getRoomCounts());
   });
 
@@ -268,12 +226,12 @@ io.on('connection', (socket) => {
     user.room = newRoom;
     socket.join(newRoom);
 
-    if (!db.rooms[newRoom]) db.rooms[newRoom] = [];
+    if (!chatDb.state.rooms[newRoom]) chatDb.state.rooms[newRoom] = [];
 
     socket.emit('room:joined', {
       room: newRoom,
       info: ROOM_METADATA[newRoom],
-      history: db.rooms[newRoom],
+      history: (chatDb.state.rooms[newRoom] || []).filter(m => m.type !== 'system'),
       currentUser: user
     });
 
@@ -313,21 +271,17 @@ io.on('connection', (socket) => {
       timestamp: Date.now()
     };
 
-    if (!db.rooms[user.room]) db.rooms[user.room] = [];
-    db.rooms[user.room].push(message);
-    if (db.rooms[user.room].length > 150) db.rooms[user.room].shift();
-    saveDB();
+    chatDb.saveMessage('room', user.room, message);
 
     io.to(user.room).emit('chat:message', message);
   });
 
   // Send Direct Message (1-on-1 private chat between boys & girls)
-  socket.on('dm:send', ({ toUsername, text, type, mediaData }) => {
+  socket.on('dm:send', ({ toUsername, text, type, mediaData, replyTo }) => {
     const sender = activeUsers.get(socket.id);
     if (!sender || !toUsername) return;
 
     const dmKey = getDMKey(sender.username, toUsername);
-    if (!db.directMessages[dmKey]) db.directMessages[dmKey] = [];
 
     const dmMessage = {
       id: 'dm_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
@@ -339,12 +293,13 @@ io.on('connection', (socket) => {
       text: (text || '').trim().slice(0, 3000),
       type: type || 'text',
       mediaData: mediaData || null,
+      replyTo: replyTo || null,
+      reactions: {},
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       timestamp: Date.now()
     };
 
-    db.directMessages[dmKey].push(dmMessage);
-    saveDB();
+    chatDb.saveMessage('dm', dmKey, dmMessage);
 
     // Send to sender
     socket.emit('dm:message', dmMessage);
@@ -368,20 +323,48 @@ io.on('connection', (socket) => {
     const sender = activeUsers.get(socket.id);
     if (!sender || !targetUsername) return;
     const dmKey = getDMKey(sender.username, targetUsername);
-    const history = db.directMessages[dmKey] || [];
+    const history = chatDb.state.directMessages[dmKey] || [];
     socket.emit('dm:history_loaded', {
       withUser: targetUsername,
       history
     });
   });
 
-  // Message Reactions
-  socket.on('chat:react', ({ messageId, emoji }) => {
+  // Message Reactions (supports both room and DM messages)
+  socket.on('chat:react', ({ messageId, emoji, dmPartner }) => {
     const user = activeUsers.get(socket.id);
-    if (!user) return;
+    if (!user || !messageId || !emoji) return;
+
+    if (dmPartner) {
+      const dmKey = getDMKey(user.username, dmPartner);
+      const dmHistory = chatDb.state.directMessages[dmKey];
+      if (!dmHistory) return;
+      const msg = dmHistory.find(m => m.id === messageId);
+      if (!msg) return;
+
+      if (!msg.reactions) msg.reactions = {};
+      if (!msg.reactions[emoji]) msg.reactions[emoji] = [];
+      const idx = msg.reactions[emoji].indexOf(user.username);
+      if (idx > -1) {
+        msg.reactions[emoji].splice(idx, 1);
+        if (msg.reactions[emoji].length === 0) delete msg.reactions[emoji];
+      } else {
+        msg.reactions[emoji].push(user.username);
+      }
+      chatDb.updateMessageReactions(messageId, msg.reactions);
+
+      socket.emit('chat:reaction_updated', { messageId, reactions: msg.reactions });
+      for (const [sId, u] of activeUsers.entries()) {
+        if (u.username === dmPartner) {
+          io.to(sId).emit('chat:reaction_updated', { messageId, reactions: msg.reactions });
+          break;
+        }
+      }
+      return;
+    }
 
     const room = user.room;
-    const history = db.rooms[room];
+    const history = chatDb.state.rooms[room];
     if (!history) return;
 
     const msg = history.find(m => m.id === messageId);
@@ -396,12 +379,50 @@ io.on('connection', (socket) => {
       } else {
         msg.reactions[emoji].push(user.username);
       }
-      saveDB();
+      chatDb.updateMessageReactions(messageId, msg.reactions);
 
       io.to(room).emit('chat:reaction_updated', {
         messageId,
         reactions: msg.reactions
       });
+    }
+  });
+
+  // Delete Message (supports both room and DM messages, only sender can delete)
+  socket.on('chat:delete', ({ messageId, dmPartner }) => {
+    const user = activeUsers.get(socket.id);
+    if (!user || !messageId) return;
+
+    if (dmPartner) {
+      const dmKey = getDMKey(user.username, dmPartner);
+      const dmHistory = chatDb.state.directMessages[dmKey];
+      if (!dmHistory) return;
+
+      const idx = dmHistory.findIndex(m => m.id === messageId && (m.senderName === user.username || m.senderId === socket.id));
+      if (idx === -1) return;
+
+      dmHistory.splice(idx, 1);
+      chatDb.deleteMessage(messageId);
+
+      socket.emit('chat:deleted', { messageId });
+      for (const [sId, u] of activeUsers.entries()) {
+        if (u.username === dmPartner) {
+          io.to(sId).emit('chat:deleted', { messageId });
+          break;
+        }
+      }
+      return;
+    }
+
+    const room = user.room;
+    const history = chatDb.state.rooms[room];
+    if (!history) return;
+
+    const idx = history.findIndex(m => m.id === messageId && (m.senderName === user.username || m.senderId === socket.id));
+    if (idx !== -1) {
+      history.splice(idx, 1);
+      chatDb.deleteMessage(messageId);
+      io.to(room).emit('chat:deleted', { messageId });
     }
   });
 
@@ -476,21 +497,6 @@ io.on('connection', (socket) => {
     if (user) {
       activeUsers.delete(socket.id);
 
-      const leaveMsg = {
-        id: 'sys_' + Date.now(),
-        type: 'system',
-        text: `${user.username} left the chat`,
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        timestamp: Date.now()
-      };
-
-      if (db.rooms[user.room]) {
-        db.rooms[user.room].push(leaveMsg);
-        if (db.rooms[user.room].length > 150) db.rooms[user.room].shift();
-        saveDB();
-      }
-
-      io.to(user.room).emit('chat:message', leaveMsg);
       io.to(user.room).emit('room:users', getRoomUsers(user.room));
       io.emit('users:all', getAllActiveUsers());
       io.emit('rooms:counts', getRoomCounts());
@@ -498,10 +504,12 @@ io.on('connection', (socket) => {
   });
 });
 
-server.listen(PORT, () => {
-  console.log(`\n==========================================`);
-  console.log(`🚀 PulseChat Server running on http://localhost:${PORT}`);
-  console.log(`💾 Database: db.json persistence active`);
-  console.log(`📹 Free Video Call & WebRTC signaling ready`);
-  console.log(`==========================================\n`);
+chatDb.init().then(() => {
+  server.listen(PORT, () => {
+    console.log(`\n==========================================`);
+    console.log(`🚀 PulseChat Server running on http://localhost:${PORT}`);
+    console.log(`💾 Database: ${chatDb.usePostgres ? 'Neon PostgreSQL' : 'Local db.json fallback'}`);
+    console.log(`📹 Free Video Call & WebRTC signaling ready`);
+    console.log(`==========================================\n`);
+  });
 });
